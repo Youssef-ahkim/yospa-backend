@@ -21,18 +21,26 @@ class TherapistController extends Controller
     public function index(Request $request)
     {
         $request->validate([
-            'page'      => 'sometimes|integer|min:1',
-            'per_page'  => 'sometimes|integer|min:1',
-            'all'       => 'sometimes|boolean',
-            'search'    => 'sometimes|nullable|string|max:255',
-            'sort'      => 'sometimes|nullable|string|in:name,created_at,email,phone',
-            'direction' => 'sometimes|nullable|string|in:asc,desc,ASC,DESC',
+            'page'        => 'sometimes|integer|min:1',
+            'per_page'    => 'sometimes|integer|min:1',
+            'all'         => 'sometimes|boolean',
+            'search'      => 'sometimes|nullable|string|max:255',
+            'sort'        => 'sometimes|nullable|string|in:name,created_at,email,phone',
+            'direction'   => 'sometimes|nullable|string|in:asc,desc,ASC,DESC',
+            'team_id'     => 'sometimes|nullable|integer',
+            'unassigned'  => 'sometimes|boolean',
         ]);
 
-        $query = Therapist::query();
+        $query = Therapist::query()->with('team:id,name,color');
 
         if (! $request->boolean('all')) {
             $query->where('is_active', true);
+        }
+
+        if ($request->boolean('unassigned')) {
+            $query->whereNull('team_id');
+        } elseif ($request->filled('team_id')) {
+            $query->where('team_id', $request->input('team_id'));
         }
 
         if ($request->filled('search')) {
@@ -41,7 +49,8 @@ class TherapistController extends Controller
             $query->where(function ($q) use ($pattern) {
                 $q->whereRaw("name LIKE ? ESCAPE '='", [$pattern])
                   ->orWhereRaw("email LIKE ? ESCAPE '='", [$pattern])
-                  ->orWhereRaw("phone LIKE ? ESCAPE '='", [$pattern]);
+                  ->orWhereRaw("phone LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereRaw("role_tag LIKE ? ESCAPE '='", [$pattern]);
             });
         }
 
@@ -97,9 +106,15 @@ class TherapistController extends Controller
                     }
                 },
             ],
+            'team_id' => [
+                'nullable',
+                Rule::exists('teams', 'id')->where('spa_id', $spaId),
+            ],
+            'role_tag' => 'nullable|string|max:80',
         ]);
 
         $therapist = Therapist::create($validated);
+        $therapist->load('team:id,name,color');
 
         return response()->json([
             'message'   => 'Therapist created successfully',
@@ -109,6 +124,8 @@ class TherapistController extends Controller
 
     public function show(Therapist $therapist)
     {
+        $therapist->load('team:id,name,color');
+
         return response()->json($therapist);
     }
 
@@ -151,9 +168,15 @@ class TherapistController extends Controller
                     }
                 },
             ],
+            'team_id' => [
+                'nullable',
+                Rule::exists('teams', 'id')->where('spa_id', $spaId),
+            ],
+            'role_tag' => 'nullable|string|max:80',
         ]);
 
         $therapist->update($validated);
+        $therapist->load('team:id,name,color');
 
         return response()->json([
             'message'   => 'Therapist updated successfully',

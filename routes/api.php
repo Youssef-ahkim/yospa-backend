@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ReservationController;
 use App\Http\Controllers\Api\ServiceController;
 use App\Http\Controllers\Api\StaffController;
+use App\Http\Controllers\Api\TeamController;
 use App\Http\Controllers\Api\TherapistController;
 use App\Http\Controllers\Api\TicketController;
 use Illuminate\Support\Facades\Route;
@@ -76,6 +77,13 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         // Therapists: Read open to all roles; Write/Delete restricted to owner and admin
         Route::apiResource('therapists', TherapistController::class)->only(['index', 'show']);
         Route::apiResource('therapists', TherapistController::class)->only(['store', 'update', 'destroy'])
+            ->middleware('role:owner,admin');
+
+        // Teams: Read open to all roles; Write/Delete restricted to owner and admin
+        Route::apiResource('teams', TeamController::class)->only(['index', 'show']);
+        Route::apiResource('teams', TeamController::class)->only(['store', 'update', 'destroy'])
+            ->middleware('role:owner,admin');
+        Route::post('teams/{team}/assign-therapists', [TeamController::class, 'assignTherapists'])
             ->middleware('role:owner,admin');
 
         // Products: Read open to all roles; Write/Delete restricted to owner and admin

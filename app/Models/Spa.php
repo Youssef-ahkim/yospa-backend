@@ -46,5 +46,10 @@ class Spa extends Model
     {
         return $this->hasMany(Product::class);
     }
+
+    public function teams()
+    {
+        return $this->hasMany(Team::class);
+    }
 }
 

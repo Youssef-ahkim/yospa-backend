@@ -12,7 +12,9 @@ class Therapist extends Model
     protected $fillable = [
         'spa_id',
         'user_id',
+        'team_id',
         'name',
+        'role_tag',
         'phone',
         'email',
         'color',
@@ -37,6 +39,11 @@ class Therapist extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function team()
+    {
+        return $this->belongsTo(Team::class);
     }
 
     public function reservations()

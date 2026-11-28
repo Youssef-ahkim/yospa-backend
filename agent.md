@@ -40,8 +40,14 @@ Partial unique index: role = 'superuser' (single superuser system-wide)
 [ platform_audit_logs ]
 id (PK), actor_user_id (nullable FK -> users.id, nullOnDelete), action (string), subject_type (string), subject_id (nullable bigint), spa_id (nullable FK -> spas.id, nullOnDelete), meta (nullable json), ip (nullable string 45), created_at (timestamp)
 
+[ teams ]
+id (PK), spa_id (FK -> spas.id, cascadeOnDelete), name, slug (nullable string 140), description (nullable text), color (string 32, default 'violet'), is_active (boolean, default true), sort_order (integer, default 0), created_at, updated_at
+Indexes: (spa_id, is_active, sort_order)
+Unique index: (spa_id, name)
+
 [ therapists ]
-id (PK), spa_id (FK -> spas.id), user_id (nullable FK -> users.id, nullOnDelete), name, phone (nullable), email (nullable), color (string 7, default '#3B82F6'), notes (nullable text), is_active (boolean, default true), created_at, updated_at
+id (PK), spa_id (FK -> spas.id), user_id (nullable FK -> users.id, nullOnDelete), team_id (nullable FK -> teams.id, nullOnDelete), name, role_tag (nullable string 80), phone (nullable), email (nullable), color (string 7, default '#3B82F6'), notes (nullable text), is_active (boolean, default true), created_at, updated_at
+Indexes: (spa_id, team_id)
 Unique index: (spa_id, name)
 
 [ clients ]
@@ -132,11 +138,18 @@ All resource controllers run inside `Route::middleware(['auth:sanctum', 'active'
   * **Safeguards:** Self-demotion (422) and self-deactivation (422) rejected; removing the last active owner rejected with 409; admins cannot modify, deactivate, or reset password of owner/admin accounts (403). Deactivation or password reset revokes all of the target user's active tokens.
 * *No delete route is exposed.*
 
+#### Teams (Departments) Hub (`Api\TeamController`)
+* `GET /api/teams` — Open to all tenant roles (`owner`, `admin`, `staff`). Scoped to caller's `spa_id`. Eager-loads `therapists_count` and `active_therapists_count`. Defaults to active teams only; pass `?all=1` to include inactive. Supports `?search` (escaped `LIKE` on `name` and `description`), `?page`, `?per_page` (1-100, default 25), `?sort=sort_order|name|created_at`, `?direction=asc|desc`. When pagination params are omitted, returns legacy flat array ordered by `sort_order asc, name asc, id asc` with header `X-Legacy-Unpaginated: 1`.
+* `GET /api/teams/{id}` — Open to all tenant roles. Returns team object with `therapists` (ordered by name) and therapist counts. Cross-tenant IDs return 404.
+* `POST /api/teams` & `PUT|PATCH /api/teams/{id}` — Restricted to `owner` and `admin` only (`role:owner,admin`). Staff receives 403. Validates `name` (required on store, max 120, tenant-unique case-insensitively via `LOWER(name)`), `description` (nullable, max 1000), `color` (in:`violet,emerald,amber,rose,sky,slate`, default `violet`), `is_active` (boolean, default true), `sort_order` (min 0, default 0). Auto-generates `slug` if not provided. Returns 201 `{ message, team }` on create; 200 `{ message, team }` on update.
+* `DELETE /api/teams/{id}` — Restricted to `owner` and `admin` only (`role:owner,admin`). Staff receives 403. Deletes team; `nullOnDelete` automatically unassigns member therapists without deleting them. Returns 200 `{ message }`.
+* `POST /api/teams/{id}/assign-therapists` — Restricted to `owner` and `admin` only (`role:owner,admin`). Staff receives 403. Payload: `{ therapist_ids: array of integers }`. Verifies all therapist IDs belong to the caller's spa (returns 422 otherwise). Sets `team_id = team.id` on those therapists. Returns 200 `{ message, updated_count }`.
+
 #### Therapists (`Api\TherapistController`)
-* `GET /api/therapists` — Plain array or paginated list of therapists ordered by `name` (tiebreaker `id`). Default active only; pass `?all=1` to include inactive. Supports `?page`, `?per_page` (1-100, default 25), `?search` (name, email, phone with escaped wildcards), `?sort=name|created_at|email|phone`, `?direction=asc|desc`. Returns paginator object when `?page` or `?per_page` present; flat array with `X-Legacy-Unpaginated: 1` otherwise. Open to all roles (`owner`, `admin`, `staff`).
-* `GET /api/therapists/{id}` — Returns therapist object. Open to all roles. Cross-tenant IDs return 404.
-* `POST /api/therapists` — Creates therapist (Owner & Admin only). Validates `name` (case-insensitive unique per spa via `LOWER(name)`), `color` (hex regex `#RRGGBB`), and optional `user_id` (must belong to same spa and not already linked). Returns 201 `{ message, therapist }`.
-* `PUT|PATCH /api/therapists/{id}` — Updates therapist (Owner & Admin only). Same validation marked `sometimes` (unique rules ignore self). Returns 200 `{ message, therapist }`.
+* `GET /api/therapists` — Plain array or paginated list of therapists ordered by `name` (tiebreaker `id`). Default active only; pass `?all=1` to include inactive. Eager-loads `team:id,name,color`. Supports `?team_id=<id>` (filters to therapists in that team) and `?unassigned=1` (filters to therapists with `team_id = null`). Supports `?search` (name, email, phone, and `role_tag` with escaped wildcards), `?sort=name|created_at|email|phone`, `?direction=asc|desc`. Returns paginator object when `?page` or `?per_page` present; flat array with `X-Legacy-Unpaginated: 1` otherwise. Open to all roles (`owner`, `admin`, `staff`).
+* `GET /api/therapists/{id}` — Returns therapist object with `team:id,name,color`. Open to all roles. Cross-tenant IDs return 404.
+* `POST /api/therapists` — Creates therapist (Owner & Admin only). Validates `name` (case-insensitive unique per spa via `LOWER(name)`), `color` (hex regex `#RRGGBB`), optional `team_id` (nullable, exists in caller's spa `teams`), optional `role_tag` (nullable string max 80), and optional `user_id` (must belong to same spa and not already linked). Returns 201 `{ message, therapist }` with `team`.
+* `PUT|PATCH /api/therapists/{id}` — Updates therapist (Owner & Admin only). Same validation marked `sometimes` (unique rules ignore self; cross-spa `team_id` rejected with 422; `team_id: null` unassigns). Returns 200 `{ message, therapist }` with `team`.
 * `DELETE /api/therapists/{id}` — Deletes therapist (Owner & Admin only).
   * **409 Conflict Guard:** If the therapist has any reservations, deletion is refused with HTTP 409:
     `{ "message": "This therapist has N reservation(s) and can't be deleted. Deactivate them instead." }`.
