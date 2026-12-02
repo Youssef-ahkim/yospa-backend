@@ -2,7 +2,10 @@
 
 $allowedOrigins = [];
 if (env('CORS_ALLOWED_ORIGINS')) {
-    $allowedOrigins = array_values(array_filter(array_map('trim', explode(',', env('CORS_ALLOWED_ORIGINS')))));
+    $allowedOrigins = array_values(array_filter(
+        array_map('trim', explode(',', env('CORS_ALLOWED_ORIGINS'))),
+        fn (string $origin) => $origin !== '' && $origin !== '*'
+    ));
 } elseif (env('APP_ENV') === 'local') {
     $allowedOrigins = ['http://localhost:3000'];
 }
@@ -28,12 +31,12 @@ return [
 
     'allowed_origins_patterns' => [],
 
-    'allowed_headers' => ['Authorization', 'Content-Type'],
+    'allowed_headers' => ['Authorization', 'Content-Type', 'Accept', 'X-Requested-With'],
 
     'exposed_headers' => [],
 
     'max_age' => 0,
 
-    'supports_credentials' => false,
+    'supports_credentials' => true,
 
 ];

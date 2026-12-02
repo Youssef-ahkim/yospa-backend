@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
@@ -49,11 +50,29 @@ class AuthController extends Controller
         $expiresAt = $user->role === 'superuser' ? now()->addHours(12) : null;
         $token = $user->createToken('spa-token', ['*'], $expiresAt)->plainTextToken;
 
+        $cookieDomain = config('session.domain');
+        $cookieSecure = config('session.secure');
+        if ($cookieSecure === null) {
+            $cookieSecure = app()->isProduction();
+        }
+
         return response()->json([
             'message' => 'Logged in successfully',
             'token'   => $token,
             'user'    => $user->load('spa'),
-        ]);
+        ])->withCookie(
+            cookie(
+                'yospa_session_token',
+                $token,
+                60 * 24 * 7,
+                '/',
+                $cookieDomain,
+                (bool) $cookieSecure,
+                true,
+                false,
+                'lax'
+            )
+        );
     }
 
     public function user(Request $request)
@@ -66,8 +85,10 @@ class AuthController extends Controller
         $request->user()->currentAccessToken()->delete();
 
         return response()->json([
-            'message' => 'Logged out successfully'
-        ]);
+            'message' => 'Logged out successfully',
+        ])->withCookie(
+            Cookie::forget('yospa_session_token', '/', config('session.domain'))
+        );
     }
 
     public function changePassword(Request $request)

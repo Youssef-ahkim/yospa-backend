@@ -156,7 +156,7 @@ return [
     |
     */
 
-    'domain' => env('SESSION_DOMAIN'),
+    'domain' => (env('AUTH_COOKIE_DOMAIN') ?: env('SESSION_DOMAIN')) ?: null,
 
     /*
     |--------------------------------------------------------------------------
