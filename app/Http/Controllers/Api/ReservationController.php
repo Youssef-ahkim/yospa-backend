@@ -109,13 +109,13 @@ class ReservationController extends Controller
             $query->where('start_time', '<=', $to);
         }
 
-        // Search client name or phone with escaped LIKE wildcards
+        // Search client name or phone with escaped case-insensitive LIKE wildcards
         if ($request->filled('search')) {
-            $term = $this->escapeLike(trim($request->search), '=');
+            $term = $this->escapeLike(mb_strtolower(trim($request->search), 'UTF-8'), '=');
             $pattern = "%{$term}%";
             $query->whereHas('client', function ($q) use ($pattern) {
-                $q->whereRaw("full_name LIKE ? ESCAPE '='", [$pattern])
-                  ->orWhereRaw("phone LIKE ? ESCAPE '='", [$pattern]);
+                $q->whereRaw("LOWER(full_name) LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '='", [$pattern]);
             });
         }
 

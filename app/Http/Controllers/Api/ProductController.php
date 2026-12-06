@@ -41,11 +41,11 @@ class ProductController extends Controller
         }
 
         if ($request->filled('search')) {
-            $term = $this->escapeLike(trim($request->search), '=');
+            $term = $this->escapeLike(mb_strtolower(trim($request->search), 'UTF-8'), '=');
             $pattern = "%{$term}%";
             $query->where(function ($q) use ($pattern) {
-                $q->whereRaw("name LIKE ? ESCAPE '='", [$pattern])
-                  ->orWhereRaw("sku LIKE ? ESCAPE '='", [$pattern]);
+                $q->whereRaw("LOWER(name) LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereRaw("LOWER(sku) LIKE ? ESCAPE '='", [$pattern]);
             });
         }
 

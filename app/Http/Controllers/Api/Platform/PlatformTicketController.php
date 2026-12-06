@@ -54,13 +54,13 @@ class PlatformTicketController extends Controller
         }
 
         if ($request->filled('search')) {
-            $term = $this->escapeLike(trim($request->search), '=');
+            $term = $this->escapeLike(mb_strtolower(trim($request->search), 'UTF-8'), '=');
             $pattern = "%{$term}%";
             $query->where(function ($q) use ($pattern) {
-                $q->whereRaw("subject LIKE ? ESCAPE '='", [$pattern])
-                  ->orWhereRaw("description LIKE ? ESCAPE '='", [$pattern])
+                $q->whereRaw("LOWER(subject) LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereRaw("LOWER(description) LIKE ? ESCAPE '='", [$pattern])
                   ->orWhereHas('spa', function ($sq) use ($pattern) {
-                      $sq->whereRaw("name LIKE ? ESCAPE '='", [$pattern]);
+                      $sq->whereRaw("LOWER(name) LIKE ? ESCAPE '='", [$pattern]);
                   });
             });
         }

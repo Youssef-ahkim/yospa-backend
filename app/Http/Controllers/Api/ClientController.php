@@ -32,12 +32,12 @@ class ClientController extends Controller
         $query = Client::query();
 
         if ($request->filled('search')) {
-            $term = $this->escapeLike(trim($request->search), '=');
+            $term = $this->escapeLike(mb_strtolower(trim($request->search), 'UTF-8'), '=');
             $pattern = "%{$term}%";
             $query->where(function ($q) use ($pattern) {
-                $q->whereRaw("full_name LIKE ? ESCAPE '='", [$pattern])
-                  ->orWhereRaw("phone LIKE ? ESCAPE '='", [$pattern])
-                  ->orWhereRaw("email LIKE ? ESCAPE '='", [$pattern]);
+                $q->whereRaw("LOWER(full_name) LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereRaw("LOWER(email) LIKE ? ESCAPE '='", [$pattern]);
             });
         }
 
