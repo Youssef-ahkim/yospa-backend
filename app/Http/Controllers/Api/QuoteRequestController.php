@@ -10,14 +10,66 @@ use Illuminate\Support\Str;
 
 class QuoteRequestController extends Controller
 {
+    private const ACTIVE_STATUSES = ['new', 'contacted', 'qualified'];
+
+    private function normalizePhone(string $phone): string
+    {
+        $clean = preg_replace('/[\s\-\.\(\)]+/', '', trim($phone)) ?? '';
+
+        if (str_starts_with($clean, '00212')) {
+            return '+212' . substr($clean, 5);
+        }
+
+        if (preg_match('/^212([567]\d{8})$/', $clean, $matches)) {
+            return '+212' . $matches[1];
+        }
+
+        if (preg_match('/^0([567]\d{8})$/', $clean, $matches)) {
+            return '+212' . $matches[1];
+        }
+
+        return $clean;
+    }
+
     public function store(StoreQuoteRequest $request): JsonResponse
     {
         $validated = $request->validated();
 
+        $normalizedEmail = mb_strtolower(trim($validated['email']), 'UTF-8');
+        $normalizedPhone = $this->normalizePhone($validated['phone']);
+
+        // Check for an existing active quote request with the same email
+        $duplicateByEmail = QuoteRequest::query()
+            ->whereIn('status', self::ACTIVE_STATUSES)
+            ->whereRaw('LOWER(email) = ?', [$normalizedEmail])
+            ->exists();
+
+        // Check for an existing active quote request with the same normalized phone
+        $duplicateByPhone = false;
+        if (! $duplicateByEmail && $normalizedPhone !== '') {
+            $activePhones = QuoteRequest::query()
+                ->whereIn('status', self::ACTIVE_STATUSES)
+                ->pluck('phone');
+
+            foreach ($activePhones as $existingPhone) {
+                if (is_string($existingPhone) && $this->normalizePhone($existingPhone) === $normalizedPhone) {
+                    $duplicateByPhone = true;
+                    break;
+                }
+            }
+        }
+
+        if ($duplicateByEmail || $duplicateByPhone) {
+            return response()->json([
+                'code'    => 'ALREADY_REQUESTED',
+                'message' => 'Une demande est déjà enregistrée avec cet e-mail ou ce numéro de téléphone. Notre équipe vous contactera très prochainement.',
+            ], 409);
+        }
+
         $quoteRequest = new QuoteRequest([
             'full_name'      => $validated['full_name'],
             'spa_name'       => $validated['spa_name'],
-            'email'          => $validated['email'],
+            'email'          => $normalizedEmail,
             'phone'          => $validated['phone'],
             'city'           => $validated['city'] ?? null,
             'branches_count' => $validated['branches_count'] ?? 1,

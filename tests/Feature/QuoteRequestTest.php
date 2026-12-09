@@ -134,7 +134,7 @@ class QuoteRequestTest extends TestCase
                     'full_name' => "Lead {$i}",
                     'spa_name'  => "Spa {$i}",
                     'email'     => "lead{$i}@yospa.test",
-                    'phone'     => '+212612345678',
+                    'phone'     => "+21261234567{$i}",
                 ])
                 ->assertStatus(201);
         }
@@ -144,7 +144,7 @@ class QuoteRequestTest extends TestCase
                 'full_name' => 'Lead 4',
                 'spa_name'  => 'Spa 4',
                 'email'     => 'lead4@yospa.test',
-                'phone'     => '+212612345678',
+                'phone'     => '+212612345674',
             ]);
 
         $blocked->assertStatus(429)
@@ -261,5 +261,82 @@ class QuoteRequestTest extends TestCase
             ->assertJson(['message' => 'Quote request deleted successfully.']);
 
         $this->assertDatabaseMissing('quote_requests', ['id' => $second->id]);
+    }
+
+    public function test_duplicate_active_email_or_normalized_phone_returns_409_and_rejected_can_reapply(): void
+    {
+        $ip1 = '198.51.100.21';
+        $ip2 = '198.51.100.22';
+        $ip3 = '198.51.100.23';
+        $ip4 = '198.51.100.24';
+        foreach ([$ip1, $ip2, $ip3, $ip4] as $ip) {
+            RateLimiter::clear('quote-10m|' . $ip);
+            RateLimiter::clear('quote-1h|' . $ip);
+        }
+
+        // 1. Initial submission succeeds and stores lowercase email
+        $this->withServerVariables(['REMOTE_ADDR' => $ip1])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Salma Bennani',
+                'spa_name'  => 'Palais des Sens',
+                'email'     => 'Salma@PalaisDesSens.ma',
+                'phone'     => '+212 6 12 34 56 78',
+            ])
+            ->assertStatus(201);
+
+        $existing = QuoteRequest::firstOrFail();
+        $this->assertSame('salma@palaisdessens.ma', $existing->email);
+
+        // 2. Duplicate email (uppercase) with different phone -> 409 ALREADY_REQUESTED
+        $this->withServerVariables(['REMOTE_ADDR' => $ip2])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Salma Bennani',
+                'spa_name'  => 'Palais des Sens',
+                'email'     => 'SALMA@PALAISDESSENS.MA',
+                'phone'     => '+212699887766',
+            ])
+            ->assertStatus(409)
+            ->assertJson([
+                'code' => 'ALREADY_REQUESTED',
+            ]);
+
+        // 3. Duplicate phone (compact +2126... and local 06... Moroccan format) with different email -> 409
+        $this->withServerVariables(['REMOTE_ADDR' => $ip3])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Salma Second',
+                'spa_name'  => 'Palais des Sens 2',
+                'email'     => 'other@palaisdessens.ma',
+                'phone'     => '+212612345678',
+            ])
+            ->assertStatus(409)
+            ->assertJson([
+                'code' => 'ALREADY_REQUESTED',
+            ]);
+
+        $this->withServerVariables(['REMOTE_ADDR' => $ip3])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Salma Local Phone',
+                'spa_name'  => 'Palais des Sens 2',
+                'email'     => 'third@palaisdessens.ma',
+                'phone'     => '06 12 34 56 78',
+            ])
+            ->assertStatus(409)
+            ->assertJson([
+                'code' => 'ALREADY_REQUESTED',
+            ]);
+
+        // 4. Mark existing request as rejected -> fresh submission with same email & phone succeeds
+        $existing->update(['status' => 'rejected']);
+
+        $this->withServerVariables(['REMOTE_ADDR' => $ip4])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Salma Bennani',
+                'spa_name'  => 'Palais des Sens',
+                'email'     => 'salma@palaisdessens.ma',
+                'phone'     => '0612345678',
+            ])
+            ->assertStatus(201);
+
+        $this->assertDatabaseCount('quote_requests', 2);
     }
 }

@@ -31,7 +31,7 @@ class StoreQuoteRequest extends FormRequest
         }
 
         if ($this->has('email') && is_string($this->input('email'))) {
-            $merged['email'] = trim($this->input('email'));
+            $merged['email'] = mb_strtolower(trim($this->input('email')), 'UTF-8');
         }
 
         if ($this->has('phone') && is_string($this->input('phone'))) {
