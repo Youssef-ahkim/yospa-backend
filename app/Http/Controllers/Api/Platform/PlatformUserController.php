@@ -11,6 +11,125 @@ use Illuminate\Validation\Rule;
 
 class PlatformUserController extends Controller
 {
+    private function escapeLike(string $value, string $char = '='): string
+    {
+        return str_replace(
+            [$char, '%', '_'],
+            [$char . $char, $char . '%', $char . '_'],
+            $value
+        );
+    }
+
+    public function index(Request $request)
+    {
+        $request->validate([
+            'page'     => 'sometimes|integer|min:1',
+            'per_page' => 'sometimes|integer|min:1|max:100',
+            'search'   => 'sometimes|nullable|string|max:255',
+            'spa_id'   => 'sometimes|nullable|integer',
+            'role'     => 'sometimes|nullable|string|in:owner,admin,staff',
+            'activity' => 'sometimes|nullable|string|in:online,active_7d,inactive_14d,never',
+            'sort'     => 'sometimes|nullable|string|in:last_seen_desc,last_seen_asc,name_asc,name_desc',
+        ]);
+
+        $onlineCutoff = now()->subMinutes(User::ONLINE_WINDOW_MINUTES);
+        $active7dCutoff = now()->subDays(7);
+        $inactive14dCutoff = now()->subDays(14);
+
+        $query = User::query()
+            ->whereNotNull('spa_id')
+            ->where('role', '!=', 'superuser')
+            ->with('spa:id,name,slug,status');
+
+        if ($request->filled('spa_id')) {
+            $query->where('spa_id', (int) $request->input('spa_id'));
+        }
+
+        if ($request->filled('role')) {
+            $query->where('role', $request->input('role'));
+        }
+
+        if ($request->filled('search')) {
+            $term = $this->escapeLike(mb_strtolower(trim($request->input('search')), 'UTF-8'), '=');
+            $pattern = "%{$term}%";
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw("LOWER(name) LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereRaw("LOWER(email) LIKE ? ESCAPE '='", [$pattern])
+                  ->orWhereHas('spa', function ($sq) use ($pattern) {
+                      $sq->whereRaw("LOWER(name) LIKE ? ESCAPE '='", [$pattern]);
+                  });
+            });
+        }
+
+        if ($request->filled('activity')) {
+            match ($request->input('activity')) {
+                'online'       => $query->where('last_seen_at', '>=', $onlineCutoff),
+                'active_7d'    => $query->where('last_seen_at', '>=', $active7dCutoff),
+                'inactive_14d' => $query->where(function ($q) use ($inactive14dCutoff) {
+                    $q->whereNull('last_seen_at')
+                      ->orWhere('last_seen_at', '<', $inactive14dCutoff);
+                }),
+                'never'        => $query->whereNull('last_seen_at'),
+                default        => null,
+            };
+        }
+
+        $sort = $request->input('sort', 'last_seen_desc');
+        match ($sort) {
+            'last_seen_asc' => $query->orderByRaw('CASE WHEN last_seen_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('last_seen_at', 'asc')
+                ->orderBy('id', 'asc'),
+            'name_asc'      => $query->orderBy('name', 'asc')->orderBy('id', 'asc'),
+            'name_desc'     => $query->orderBy('name', 'desc')->orderBy('id', 'desc'),
+            default         => $query->orderByRaw('CASE WHEN last_seen_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('last_seen_at', 'desc')
+                ->orderBy('id', 'desc'),
+        };
+
+        $perPage = min((int) $request->input('per_page', 25), 100);
+        $paginator = $query->paginate($perPage)->withQueryString();
+
+        $paginator->through(function (User $user) use ($onlineCutoff) {
+            return [
+                'id'           => $user->id,
+                'name'         => $user->name,
+                'email'        => $user->email,
+                'role'         => $user->role,
+                'is_active'    => (bool) $user->is_active,
+                'spa_id'       => $user->spa_id,
+                'spa'          => $user->spa ? [
+                    'id'     => $user->spa->id,
+                    'name'   => $user->spa->name,
+                    'slug'   => $user->spa->slug,
+                    'status' => $user->spa->status,
+                ] : null,
+                'last_seen_at' => $user->last_seen_at?->toIso8601String(),
+                'is_online'    => $user->last_seen_at !== null
+                    && $user->last_seen_at->greaterThanOrEqualTo($onlineCutoff),
+                'created_at'   => $user->created_at?->toIso8601String(),
+            ];
+        });
+
+        $baseTenantUsers = User::query()
+            ->whereNotNull('spa_id')
+            ->where('role', '!=', 'superuser');
+
+        $counts = [
+            'total'        => (clone $baseTenantUsers)->count(),
+            'online'       => (clone $baseTenantUsers)->where('last_seen_at', '>=', $onlineCutoff)->count(),
+            'active_7d'    => (clone $baseTenantUsers)->where('last_seen_at', '>=', $active7dCutoff)->count(),
+            'inactive_14d' => (clone $baseTenantUsers)->where(function ($q) use ($inactive14dCutoff) {
+                $q->whereNull('last_seen_at')->orWhere('last_seen_at', '<', $inactive14dCutoff);
+            })->count(),
+            'never'        => (clone $baseTenantUsers)->whereNull('last_seen_at')->count(),
+        ];
+
+        return response()->json(array_merge(
+            $paginator->toArray(),
+            ['counts' => $counts]
+        ));
+    }
+
     public function update(Request $request, $id)
     {
         $user = User::find($id);
@@ -121,11 +240,13 @@ class PlatformUserController extends Controller
         return response()->json([
             'message' => 'User updated successfully',
             'user'    => [
-                'id'        => $user->id,
-                'name'      => $user->name,
-                'email'     => $user->email,
-                'role'      => $user->role,
-                'is_active' => (bool) $user->is_active,
+                'id'           => $user->id,
+                'name'         => $user->name,
+                'email'        => $user->email,
+                'role'         => $user->role,
+                'is_active'    => (bool) $user->is_active,
+                'last_seen_at' => $user->last_seen_at?->toIso8601String(),
+                'is_online'    => $user->isOnline(),
             ],
         ]);
     }

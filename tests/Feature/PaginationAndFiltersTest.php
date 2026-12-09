@@ -342,6 +342,9 @@ class PaginationAndFiltersTest extends TestCase
             ]);
         }
 
+        // Warm up throttled user activity tracking before counting queries
+        $this->get('/api/user')->assertStatus(200);
+
         // Measure query count for per_page = 2 vs per_page = 8
         $queries = 0;
         DB::listen(function () use (&$queries) {

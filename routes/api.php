@@ -33,7 +33,7 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:lo
 Route::post('/quote-requests', [QuoteRequestController::class, 'store'])->middleware('throttle:quote-requests');
 
 // Protected Routes (Requires Bearer Token & Active User)
-Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function () {
+Route::middleware(['auth:sanctum', 'active', 'throttle:api', 'track.activity'])->group(function () {
     Route::get('/user', [AuthController::class, 'user']);
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::post('/user/password', [AuthController::class, 'changePassword'])
@@ -104,6 +104,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         Route::patch('spas/{id}', [PlatformSpaController::class, 'update']);
         Route::delete('spas/{id}', [PlatformSpaController::class, 'destroy']);
         Route::post('spas/{id}/users', [PlatformSpaController::class, 'storeUser']);
+        Route::get('users', [PlatformUserController::class, 'index']);
         Route::patch('users/{id}', [PlatformUserController::class, 'update']);
         Route::get('audit', [PlatformAuditController::class, 'index']);
 

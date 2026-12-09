@@ -14,6 +14,8 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
+    public const ONLINE_WINDOW_MINUTES = 5;
+
     /**
      * The attributes that are mass assignable.
      *
@@ -31,6 +33,26 @@ class User extends Authenticatable
     protected $attributes = [
         'is_active' => true,
     ];
+
+    /**
+     * The accessors to append to the model's array form.
+     *
+     * @var list<string>
+     */
+    protected $appends = [
+        'is_online',
+    ];
+
+    public function isOnline(): bool
+    {
+        return $this->last_seen_at !== null
+            && $this->last_seen_at->greaterThanOrEqualTo(now()->subMinutes(self::ONLINE_WINDOW_MINUTES));
+    }
+
+    public function getIsOnlineAttribute(): bool
+    {
+        return $this->isOnline();
+    }
 
     public function spa()
     {
@@ -61,6 +83,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'last_seen_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
         ];

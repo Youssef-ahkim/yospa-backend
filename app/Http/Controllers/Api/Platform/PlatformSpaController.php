@@ -11,6 +11,7 @@ use App\Models\Spa;
 use App\Models\Therapist;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -40,29 +41,45 @@ class PlatformSpaController extends Controller
             });
         }
 
-        $spas = $query->orderBy('id', 'desc')->get();
+        $onlineCutoff = now()->subMinutes(User::ONLINE_WINDOW_MINUTES);
 
-        $data = $spas->map(function (Spa $spa) {
+        $spas = $query
+            ->withMax('users', 'last_seen_at')
+            ->withCount([
+                'users as online_users_count' => fn ($q) => $q->where('last_seen_at', '>=', $onlineCutoff),
+            ])
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $data = $spas->map(function (Spa $spa) use ($onlineCutoff) {
             $ownerEmails = User::where('spa_id', $spa->id)
                 ->where('role', 'owner')
                 ->pluck('email')
                 ->values()
                 ->all();
 
+            $lastSeenAt = $spa->users_max_last_seen_at
+                ? Carbon::parse($spa->users_max_last_seen_at)
+                : null;
+            $isOnline = $lastSeenAt !== null && $lastSeenAt->greaterThanOrEqualTo($onlineCutoff);
+
             return [
-                'id'           => $spa->id,
-                'name'         => $spa->name,
-                'slug'         => $spa->slug,
-                'status'       => $spa->status,
-                'owner_emails' => $ownerEmails,
-                'counts'       => [
+                'id'                 => $spa->id,
+                'name'               => $spa->name,
+                'slug'               => $spa->slug,
+                'status'             => $spa->status,
+                'owner_emails'       => $ownerEmails,
+                'last_seen_at'       => $lastSeenAt?->toIso8601String(),
+                'is_online'          => $isOnline,
+                'online_users_count' => (int) ($spa->online_users_count ?? 0),
+                'counts'             => [
                     'users'        => User::where('spa_id', $spa->id)->count(),
                     'clients'      => Client::withoutGlobalScopes()->where('spa_id', $spa->id)->count(),
                     'services'     => Service::withoutGlobalScopes()->where('spa_id', $spa->id)->count(),
                     'therapists'   => Therapist::withoutGlobalScopes()->where('spa_id', $spa->id)->count(),
                     'reservations' => Reservation::withoutGlobalScopes()->where('spa_id', $spa->id)->count(),
                 ],
-                'created_at'   => $spa->created_at?->toIso8601String(),
+                'created_at'         => $spa->created_at?->toIso8601String(),
             ];
         });
 
@@ -141,12 +158,23 @@ class PlatformSpaController extends Controller
 
     public function show($id)
     {
-        $spa = Spa::findOrFail($id);
+        $onlineCutoff = now()->subMinutes(User::ONLINE_WINDOW_MINUTES);
+
+        $spa = Spa::withMax('users', 'last_seen_at')
+            ->withCount([
+                'users as online_users_count' => fn ($q) => $q->where('last_seen_at', '>=', $onlineCutoff),
+            ])
+            ->findOrFail($id);
 
         $users = User::where('spa_id', $spa->id)
-            ->select('id', 'name', 'email', 'role', 'is_active')
+            ->select('id', 'name', 'email', 'role', 'is_active', 'last_seen_at')
             ->orderBy('name')
             ->get();
+
+        $lastSeenAt = $spa->users_max_last_seen_at
+            ? Carbon::parse($spa->users_max_last_seen_at)
+            : null;
+        $isOnline = $lastSeenAt !== null && $lastSeenAt->greaterThanOrEqualTo($onlineCutoff);
 
         $counts = [
             'users'        => $users->count(),
@@ -158,12 +186,15 @@ class PlatformSpaController extends Controller
 
         return response()->json([
             'spa'    => [
-                'id'         => $spa->id,
-                'name'       => $spa->name,
-                'slug'       => $spa->slug,
-                'status'     => $spa->status,
-                'created_at' => $spa->created_at?->toIso8601String(),
-                'updated_at' => $spa->updated_at?->toIso8601String(),
+                'id'                 => $spa->id,
+                'name'               => $spa->name,
+                'slug'               => $spa->slug,
+                'status'             => $spa->status,
+                'last_seen_at'       => $lastSeenAt?->toIso8601String(),
+                'is_online'          => $isOnline,
+                'online_users_count' => (int) ($spa->online_users_count ?? 0),
+                'created_at'         => $spa->created_at?->toIso8601String(),
+                'updated_at'         => $spa->updated_at?->toIso8601String(),
             ],
             'counts' => $counts,
             'users'  => $users,

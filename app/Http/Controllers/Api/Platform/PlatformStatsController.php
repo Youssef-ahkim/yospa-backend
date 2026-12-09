@@ -18,6 +18,14 @@ class PlatformStatsController extends Controller
         $totalSpas = $activeSpas + $suspendedSpas;
 
         $totalUsers = User::whereNotNull('spa_id')->count();
+        $onlineCutoff = now()->subMinutes(User::ONLINE_WINDOW_MINUTES);
+        $onlineUsers = User::whereNotNull('spa_id')
+            ->where('last_seen_at', '>=', $onlineCutoff)
+            ->count();
+        $onlineSpas = User::whereNotNull('spa_id')
+            ->where('last_seen_at', '>=', $onlineCutoff)
+            ->distinct('spa_id')
+            ->count('spa_id');
         $totalClients = Client::withoutGlobalScopes()->count();
         $totalReservations = Reservation::withoutGlobalScopes()->count();
 
@@ -26,8 +34,10 @@ class PlatformStatsController extends Controller
                 'total'     => $totalSpas,
                 'active'    => $activeSpas,
                 'suspended' => $suspendedSpas,
+                'online'    => $onlineSpas,
             ],
             'users'        => $totalUsers,
+            'online_users' => $onlineUsers,
             'clients'      => $totalClients,
             'reservations' => $totalReservations,
         ]);

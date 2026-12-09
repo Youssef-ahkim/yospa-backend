@@ -495,6 +495,9 @@ class DashboardSalesReportTest extends TestCase
         Sanctum::actingAs($this->ownerA);
         Carbon::setTestNow(Carbon::parse('2026-11-24 12:00:00', 'UTC'));
 
+        // Warm up throttled user activity tracking before counting queries
+        $this->get('/api/user')->assertStatus(200);
+
         // 1. Measure queries with few reservations
         $queries = 0;
         DB::listen(function () use (&$queries) {

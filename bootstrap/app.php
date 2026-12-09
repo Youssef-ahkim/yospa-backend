@@ -29,9 +29,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToGroup('api', \App\Http\Middleware\AttachTokenFromCookie::class);
 
         $middleware->alias([
-            'role'   => \App\Http\Middleware\CheckRole::class,
-            'active' => \App\Http\Middleware\EnsureUserIsActive::class,
-            'tenant' => \App\Http\Middleware\EnsureBelongsToSpa::class,
+            'role'           => \App\Http\Middleware\CheckRole::class,
+            'active'         => \App\Http\Middleware\EnsureUserIsActive::class,
+            'tenant'         => \App\Http\Middleware\EnsureBelongsToSpa::class,
+            'track.activity' => \App\Http\Middleware\TrackUserActivity::class,
         ]);
 
         $middleware->priority([
@@ -46,6 +47,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
             \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
             \App\Http\Middleware\EnsureUserIsActive::class,
+            \App\Http\Middleware\TrackUserActivity::class,
             \App\Http\Middleware\EnsureBelongsToSpa::class,
             \App\Http\Middleware\CheckRole::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class,

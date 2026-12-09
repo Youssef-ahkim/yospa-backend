@@ -235,6 +235,9 @@ class ClientStatsTest extends TestCase
             ]);
         }
 
+        // Warm up throttled user activity tracking before counting queries
+        $this->get('/api/user')->assertStatus(200);
+
         // Measure queries for client with 2 reservations
         $queries = 0;
         DB::listen(function () use (&$queries) {
