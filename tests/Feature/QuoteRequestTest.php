@@ -1,0 +1,265 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\QuoteRequest;
+use App\Models\Spa;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class QuoteRequestTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Spa $spa;
+    private User $owner;
+    private User $superuser;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->spa = Spa::create([
+            'name' => 'Riad Serenity Spa',
+            'slug' => 'riad-serenity-spa',
+        ]);
+
+        $this->owner = User::create([
+            'spa_id'    => $this->spa->id,
+            'name'      => 'Salma Bennani',
+            'email'     => 'owner@riad-serenity.test',
+            'password'  => bcrypt('password123'),
+            'role'      => 'owner',
+            'is_active' => true,
+        ]);
+
+        $this->superuser = User::create([
+            'spa_id'    => null,
+            'name'      => 'YoSpa Superuser',
+            'email'     => 'super@yospa.test',
+            'password'  => bcrypt('SuperSecret123!'),
+            'role'      => 'superuser',
+            'is_active' => true,
+        ]);
+    }
+
+    public function test_public_submission_creates_sanitized_quote_request_with_new_status(): void
+    {
+        $ip = '198.51.100.10';
+        RateLimiter::clear('quote-10m|' . $ip);
+        RateLimiter::clear('quote-1h|' . $ip);
+
+        $response = $this->withServerVariables([
+            'REMOTE_ADDR'     => $ip,
+            'HTTP_USER_AGENT' => 'YoSpaTestBrowser/1.0',
+        ])->postJson('/api/quote-requests', [
+            'full_name'      => '  <b>Karim</b> El Fassi  ',
+            'spa_name'       => '<script>alert(1)</script>Palais Royal Hammam',
+            'email'          => 'karim@palais-royal.ma',
+            'phone'          => '+212 6 11 22 33 44',
+            'city'           => '<i>Marrakech</i>',
+            'branches_count' => 3,
+            'team_size'      => '15+',
+            'plan_interest'  => 'enterprise',
+            'message'        => '<img src=x onerror=alert(1)>Need multi-spa setup for 3 hotels.',
+            'status'         => 'converted', // must be ignored and forced to 'new'
+            'website'        => '', // empty honeypot is allowed
+        ]);
+
+        $response->assertStatus(201)
+            ->assertExactJson([
+                'message' => 'Quote request received successfully.',
+                'status'  => 'new',
+            ]);
+
+        $record = QuoteRequest::firstOrFail();
+        $this->assertSame('Karim El Fassi', $record->full_name);
+        $this->assertSame('alert(1)Palais Royal Hammam', $record->spa_name);
+        $this->assertSame('karim@palais-royal.ma', $record->email);
+        $this->assertSame('+212 6 11 22 33 44', $record->phone);
+        $this->assertSame('Marrakech', $record->city);
+        $this->assertSame(3, $record->branches_count);
+        $this->assertSame('15+', $record->team_size);
+        $this->assertSame('enterprise', $record->plan_interest);
+        $this->assertSame('Need multi-spa setup for 3 hotels.', $record->message);
+        $this->assertSame('new', $record->status);
+        $this->assertSame($ip, $record->ip_address);
+        $this->assertSame('YoSpaTestBrowser/1.0', $record->user_agent);
+        $this->assertNull($record->contacted_at);
+    }
+
+    public function test_honeypot_fields_reject_bot_submissions_with_422(): void
+    {
+        $ip = '198.51.100.11';
+        RateLimiter::clear('quote-10m|' . $ip);
+        RateLimiter::clear('quote-1h|' . $ip);
+
+        $payload = [
+            'full_name' => 'Bot Name',
+            'spa_name'  => 'Spam Spa',
+            'email'     => 'bot@spam.example',
+            'phone'     => '+212600000000',
+            'website'   => 'https://spam.example',
+        ];
+
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/quote-requests', $payload)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['website']);
+
+        unset($payload['website']);
+        $payload['company_url'] = 'https://evil.example';
+
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/quote-requests', $payload)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['company_url']);
+
+        $this->assertDatabaseCount('quote_requests', 0);
+    }
+
+    public function test_public_quote_request_rate_limit_blocks_fourth_request_in_ten_minutes(): void
+    {
+        $ip = '198.51.100.12';
+        RateLimiter::clear('quote-10m|' . $ip);
+        RateLimiter::clear('quote-1h|' . $ip);
+
+        for ($i = 1; $i <= 3; $i++) {
+            $this->withServerVariables(['REMOTE_ADDR' => $ip])
+                ->postJson('/api/quote-requests', [
+                    'full_name' => "Lead {$i}",
+                    'spa_name'  => "Spa {$i}",
+                    'email'     => "lead{$i}@yospa.test",
+                    'phone'     => '+212612345678',
+                ])
+                ->assertStatus(201);
+        }
+
+        $blocked = $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Lead 4',
+                'spa_name'  => 'Spa 4',
+                'email'     => 'lead4@yospa.test',
+                'phone'     => '+212612345678',
+            ]);
+
+        $blocked->assertStatus(429)
+            ->assertJson(['message' => 'Too many quote requests. Please try again later.']);
+        $this->assertTrue($blocked->headers->has('Retry-After'));
+    }
+
+    public function test_non_superusers_cannot_access_platform_quote_requests(): void
+    {
+        $quote = QuoteRequest::create([
+            'full_name' => 'Nadia Tazi',
+            'spa_name'  => 'Maison Tazi Spa',
+            'email'     => 'nadia@tazi.ma',
+            'phone'     => '+212611111111',
+            'status'    => 'new',
+        ]);
+
+        // Unauthenticated -> 401
+        $this->getJson('/api/platform/quote-requests')->assertStatus(401);
+        $this->patchJson("/api/platform/quote-requests/{$quote->id}", ['status' => 'contacted'])->assertStatus(401);
+        $this->deleteJson("/api/platform/quote-requests/{$quote->id}")->assertStatus(401);
+
+        // Tenant owner -> 403
+        Sanctum::actingAs($this->owner);
+        $this->getJson('/api/platform/quote-requests')->assertStatus(403);
+        $this->patchJson("/api/platform/quote-requests/{$quote->id}", ['status' => 'contacted'])->assertStatus(403);
+        $this->deleteJson("/api/platform/quote-requests/{$quote->id}")->assertStatus(403);
+    }
+
+    public function test_superuser_can_list_search_filter_update_and_delete_quote_requests(): void
+    {
+        $first = QuoteRequest::create([
+            'full_name'      => 'Lina Filali',
+            'spa_name'       => 'Atlas Royal Spa',
+            'email'          => 'Lina@AtlasRoyal.ma',
+            'phone'          => '+212600112233',
+            'city'           => 'Casablanca',
+            'branches_count' => 2,
+            'plan_interest'  => 'enterprise',
+            'status'         => 'new',
+        ]);
+
+        $second = QuoteRequest::create([
+            'full_name'      => 'Omar Chraibi',
+            'spa_name'       => 'Oasis Hammam',
+            'email'          => 'omar@oasis.ma',
+            'phone'          => '+212600998877',
+            'city'           => 'Rabat',
+            'branches_count' => 1,
+            'plan_interest'  => 'premium',
+            'status'         => 'contacted',
+        ]);
+
+        Sanctum::actingAs($this->superuser);
+
+        // List with status summary counts
+        $listRes = $this->getJson('/api/platform/quote-requests');
+        $listRes->assertStatus(200)
+            ->assertJsonPath('total', 2)
+            ->assertJsonPath('per_page', 15)
+            ->assertJsonPath('counts.new', 1)
+            ->assertJsonPath('counts.contacted', 1)
+            ->assertJsonPath('counts.qualified', 0)
+            ->assertJsonPath('counts.converted', 0)
+            ->assertJsonPath('counts.rejected', 0);
+
+        // Case-insensitive search using LOWER() LIKE
+        DB::enableQueryLog();
+        $searchRes = $this->getJson('/api/platform/quote-requests?search=casablanca');
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $searchRes->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $first->id);
+
+        $lowerSql = collect($queries)
+            ->pluck('query')
+            ->first(fn (string $sql) => str_contains($sql, 'LOWER(city) LIKE'));
+        $this->assertNotNull($lowerSql, 'Expected case-insensitive LOWER() SQL in platform quote search');
+
+        // Filter by status
+        $this->getJson('/api/platform/quote-requests?status=contacted')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $second->id);
+
+        // Update status from 'new' -> 'contacted' sets contacted_at automatically
+        $updateRes = $this->patchJson("/api/platform/quote-requests/{$first->id}", [
+            'status'      => 'contacted',
+            'admin_notes' => 'Called via WhatsApp, demo scheduled for Thursday.',
+        ]);
+
+        $updateRes->assertStatus(200)
+            ->assertJsonPath('status', 'contacted')
+            ->assertJsonPath('admin_notes', 'Called via WhatsApp, demo scheduled for Thursday.');
+
+        $first->refresh();
+        $this->assertNotNull($first->contacted_at);
+        $initialContactedAt = $first->contacted_at->toIso8601String();
+
+        // Subsequent status update preserves initial contacted_at
+        $this->patchJson("/api/platform/quote-requests/{$first->id}", [
+            'status' => 'qualified',
+        ])->assertStatus(200)
+            ->assertJsonPath('status', 'qualified');
+
+        $first->refresh();
+        $this->assertSame($initialContactedAt, $first->contacted_at->toIso8601String());
+
+        // Delete entry
+        $this->deleteJson("/api/platform/quote-requests/{$second->id}")
+            ->assertStatus(200)
+            ->assertJson(['message' => 'Quote request deleted successfully.']);
+
+        $this->assertDatabaseMissing('quote_requests', ['id' => $second->id]);
+    }
+}

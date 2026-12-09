@@ -4,11 +4,13 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ClientController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\Platform\PlatformAuditController;
+use App\Http\Controllers\Api\Platform\PlatformQuoteRequestController;
 use App\Http\Controllers\Api\Platform\PlatformSpaController;
 use App\Http\Controllers\Api\Platform\PlatformStatsController;
 use App\Http\Controllers\Api\Platform\PlatformTicketController;
 use App\Http\Controllers\Api\Platform\PlatformUserController;
 use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\QuoteRequestController;
 use App\Http\Controllers\Api\ReservationController;
 use App\Http\Controllers\Api\ServiceController;
 use App\Http\Controllers\Api\StaffController;
@@ -26,8 +28,9 @@ Route::get('/ping', function () {
     ]);
 });
 
-// Public Auth Route
+// Public Auth & Lead Routes
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
+Route::post('/quote-requests', [QuoteRequestController::class, 'store'])->middleware('throttle:quote-requests');
 
 // Protected Routes (Requires Bearer Token & Active User)
 Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function () {
@@ -109,5 +112,10 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:api'])->group(function ()
         Route::get('tickets/{id}', [PlatformTicketController::class, 'show']);
         Route::patch('tickets/{id}', [PlatformTicketController::class, 'update']);
         Route::post('tickets/{id}/messages', [PlatformTicketController::class, 'storeMessage']);
+
+        // Platform Quote Requests (Demandes de devis)
+        Route::get('quote-requests', [PlatformQuoteRequestController::class, 'index']);
+        Route::patch('quote-requests/{quoteRequest}', [PlatformQuoteRequestController::class, 'update']);
+        Route::delete('quote-requests/{quoteRequest}', [PlatformQuoteRequestController::class, 'destroy']);
     });
 });

@@ -57,5 +57,22 @@ class AppServiceProvider extends ServiceProvider
                 ], 429, $headers);
             });
         });
+
+        RateLimiter::for('quote-requests', function (Request $request) {
+            $ip = $request->ip();
+
+            return [
+                Limit::perMinutes(10, 3)->by('quote-10m|'.$ip)->response(function (Request $request, array $headers) {
+                    return response()->json([
+                        'message' => 'Too many quote requests. Please try again later.',
+                    ], 429, $headers);
+                }),
+                Limit::perHour(5)->by('quote-1h|'.$ip)->response(function (Request $request, array $headers) {
+                    return response()->json([
+                        'message' => 'Too many quote requests. Please try again later.',
+                    ], 429, $headers);
+                }),
+            ];
+        });
     }
 }
