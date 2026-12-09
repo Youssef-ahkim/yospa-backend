@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreQuoteRequest;
+use App\Mail\NewQuoteRequestMail;
 use App\Models\QuoteRequest;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class QuoteRequestController extends Controller
@@ -83,6 +86,18 @@ class QuoteRequestController extends Controller
         $quoteRequest->ip_address = $request->ip();
         $quoteRequest->user_agent = Str::limit((string) $request->userAgent(), 255, '');
         $quoteRequest->save();
+
+        try {
+            $recipient = config('mail.quote_recipient', 'contact@yospa.ma');
+            if (is_string($recipient) && $recipient !== '') {
+                Mail::to($recipient)->send(new NewQuoteRequestMail($quoteRequest));
+            }
+        } catch (\Throwable $e) {
+            Log::error('Failed to send new quote request notification email.', [
+                'quote_request_id' => $quoteRequest->id,
+                'error'            => $e->getMessage(),
+            ]);
+        }
 
         return response()->json([
             'message' => 'Quote request received successfully.',

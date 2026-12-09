@@ -115,4 +115,6 @@ return [
         'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'Laravel')),
     ],
 
+    'quote_recipient' => env('QUOTE_NOTIFICATION_EMAIL', 'contact@yospa.ma'),
+
 ];

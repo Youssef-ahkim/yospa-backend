@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Mail\NewQuoteRequestMail;
 use App\Models\QuoteRequest;
 use App\Models\Spa;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -338,5 +340,83 @@ class QuoteRequestTest extends TestCase
             ->assertStatus(201);
 
         $this->assertDatabaseCount('quote_requests', 2);
+    }
+
+    public function test_valid_quote_request_sends_email_notification_with_reply_to(): void
+    {
+        Mail::fake();
+
+        $ip = '198.51.100.30';
+        RateLimiter::clear('quote-10m|' . $ip);
+        RateLimiter::clear('quote-1h|' . $ip);
+
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/quote-requests', [
+                'full_name'      => 'Yasmine Alaoui',
+                'spa_name'       => 'Riad Jasmin Spa',
+                'email'          => 'Yasmine@RiadJasmin.ma',
+                'phone'          => '+212 6 55 44 33 22',
+                'city'           => 'Casablanca',
+                'branches_count' => 2,
+                'team_size'      => '6-15',
+                'plan_interest'  => 'premium',
+                'message'        => 'Bonjour, je souhaite une démo cette semaine.',
+            ])
+            ->assertStatus(201);
+
+        Mail::assertSent(NewQuoteRequestMail::class, function (NewQuoteRequestMail $mail) {
+            $rendered = $mail->render();
+
+            return $mail->hasTo('contact@yospa.ma')
+                && $mail->hasReplyTo('yasmine@riadjasmin.ma')
+                && $mail->hasSubject('Nouvelle demande de devis / démo — Riad Jasmin Spa (premium)')
+                && str_contains($rendered, 'Yasmine Alaoui')
+                && str_contains($rendered, 'Riad Jasmin Spa')
+                && str_contains($rendered, 'Casablanca')
+                && str_contains($rendered, 'PREMIUM')
+                && str_contains($rendered, '/platform/quotes');
+        });
+    }
+
+    public function test_duplicate_and_honeypot_submissions_do_not_send_notification_email(): void
+    {
+        Mail::fake();
+
+        $ip = '198.51.100.31';
+        RateLimiter::clear('quote-10m|' . $ip);
+        RateLimiter::clear('quote-1h|' . $ip);
+
+        // Pre-existing active request
+        QuoteRequest::create([
+            'full_name'     => 'Existing Lead',
+            'spa_name'      => 'Existing Spa',
+            'email'         => 'existing@spa.ma',
+            'phone'         => '+212677889900',
+            'plan_interest' => 'classic',
+            'status'        => 'new',
+        ]);
+
+        // Duplicate (409) must NOT send email
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Duplicate Lead',
+                'spa_name'  => 'Duplicate Spa',
+                'email'     => 'existing@spa.ma',
+                'phone'     => '+212611000000',
+            ])
+            ->assertStatus(409);
+
+        // Honeypot (422) must NOT send email
+        $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/quote-requests', [
+                'full_name' => 'Bot Lead',
+                'spa_name'  => 'Bot Spa',
+                'email'     => 'bot@spam.ma',
+                'phone'     => '+212622000000',
+                'website'   => 'https://spam.example',
+            ])
+            ->assertStatus(422);
+
+        Mail::assertNothingSent();
     }
 }
